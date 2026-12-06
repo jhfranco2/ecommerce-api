@@ -1,0 +1,75 @@
+spring:
+  application:
+    name: ecommerce-api
+
+  # Configuración de la conexión a la base de datos.
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/ecommerce_dev}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+    hikari:
+      pool-name: EcommerceConnectionPool
+      minimum-idle: 2
+      maximum-pool-size: 10
+      connection-timeout: 30000
+
+  # Configuración de persistencia y validación del esquema.
+  jpa:
+    open-in-view: false
+
+    hibernate:
+      ddl-auto: validate
+
+    show-sql: false
+
+    properties:
+      hibernate:
+        format_sql: true
+
+  # Versionamiento y ejecución de migraciones.
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    clean-disabled: true
+    encoding: UTF-8
+
+# Configuración del servidor HTTP.
+server:
+  port: ${SERVER_PORT:8080}
+
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+# Configuración de la documentación OpenAPI.
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
+# Configuración de monitoreo.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+  endpoint:
+    health:
+      show-details: never
+
+# Configuración de registros de ejecución.
+logging:
+  level:
+    root: INFO
+    com.ecommerce.api: INFO
+    org.flywaydb: INFO
