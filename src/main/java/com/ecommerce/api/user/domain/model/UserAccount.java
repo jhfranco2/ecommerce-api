@@ -107,6 +107,39 @@ public record UserAccount(
         return normalized;
     }
 
+    /**
+     * Actualiza los atributos administrativos de la cuenta,
+     * conservando su identidad y credenciales.
+     */
+    public UserAccount update(
+            String name,
+            String email,
+            RoleName roleName,
+            boolean active
+    ) {
+        return new UserAccount(
+                userId,
+                name,
+                email,
+                passwordHash,
+                roleName,
+                active,
+                createdAt
+        );
+    }
+
+    /**
+     * Desactiva la cuenta conservando su información histórica.
+     */
+    public UserAccount deactivate() {
+
+        if (!active) {
+            return this;
+        }
+
+        return update(name, email, roleName, false);
+    }
+
     private static BusinessException invalidRequest(String message) {
         return new BusinessException("INVALID_REQUEST", message);
     }
