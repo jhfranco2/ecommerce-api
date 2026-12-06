@@ -9,14 +9,22 @@ import com.ecommerce.api.auth.infrastructure.adapter.input.rest.controller.AuthC
 import com.ecommerce.api.auth.infrastructure.adapter.input.rest.mapper.AuthRestMapperImpl;
 import com.ecommerce.api.auth.infrastructure.adapter.output.security.JwtTokenAdapter;
 import com.ecommerce.api.auth.infrastructure.configuration.JwtConfiguration;
-
+import com.ecommerce.api.inventory.application.dto.CreateMovementCommand;
+import com.ecommerce.api.inventory.application.dto.MovementPage;
+import com.ecommerce.api.inventory.application.port.input.InventoryUseCase;
+import com.ecommerce.api.inventory.domain.model.Inventory;
+import com.ecommerce.api.inventory.domain.model.InventoryMovement;
+import com.ecommerce.api.inventory.domain.model.MovementType;
+import com.ecommerce.api.inventory.infrastructure.adapter.input.rest.controller.InventoryController;
+import com.ecommerce.api.inventory.infrastructure.adapter.input.rest.mapper.InventoryRestMapperImpl;
+import com.ecommerce.api.shared.domain.exception.ConflictException;
 import com.ecommerce.api.product.application.port.input.*;
 import com.ecommerce.api.product.domain.model.Product;
 import com.ecommerce.api.product.infrastructure.adapter.input.rest.controller.ProductController;
 import com.ecommerce.api.product.infrastructure.adapter.input.rest.mapper.ProductRestMapperImpl;
 
 import com.ecommerce.api.shared.infrastructure.security.SecurityConfiguration;
-
+import com.ecommerce.api.inventory.infrastructure.adapter.input.rest.mapper.InventoryRestMapperImpl;
 import com.ecommerce.api.user.application.port.output.UserRepositoryPort;
 import com.ecommerce.api.user.domain.model.RoleName;
 import com.ecommerce.api.user.domain.model.UserAccount;
@@ -50,15 +58,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = {
         AuthController.class,
         ProductController.class,
-        UserController.class
+        UserController.class,
+        InventoryController.class
 })
+
 @Import({
         SecurityConfiguration.class,
         JwtConfiguration.class,
         JwtTokenAdapter.class,
         AuthRestMapperImpl.class,
         UserRestMapperImpl.class,
-        ProductRestMapperImpl.class
+        ProductRestMapperImpl.class,
+        InventoryRestMapperImpl.class
 })
 class AuthenticationSecurityTest {
 
@@ -96,6 +107,9 @@ class AuthenticationSecurityTest {
 
     @MockitoBean
     private UserManagementUseCase userManagementUseCase;
+
+    @MockitoBean
+    private InventoryUseCase inventoryUseCase;
 
     @Test
     @DisplayName("Debe permitir el inicio de sesión sin autenticación previa")
@@ -455,5 +469,169 @@ class AuthenticationSecurityTest {
                 .andExpect(jsonPath("$.password").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist());
     }
+
+
+    @Test
+    @DisplayName("Debe consultar el inventario como administrador")
+    void shouldAllowAdministratorInventory() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(inventoryUseCase.getInventory(1L))
+                .thenReturn(new Inventory(1L, 20));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(get("/api/v1/products/1/inventory")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableStock").value(20));
+    }
+
+    @Test
+    @DisplayName("Debe impedir que un cliente consulte el inventario administrativo")
+    void shouldRejectCustomerInventory() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        String token = tokenAdapter.generate(customer).accessToken();
+
+        mockMvc.perform(get("/api/v1/products/1/inventory")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(inventoryUseCase);
+    }
+
+    @Test
+    @DisplayName("Debe registrar una entrada de mercancía")
+    void shouldAllowInventoryMovement() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        CreateMovementCommand command = new CreateMovementCommand(
+                1L, 1L, MovementType.RECEIPT,
+                20, "Entrada"
+        );
+
+        when(inventoryUseCase.createMovement(command))
+                .thenReturn(new InventoryMovement(
+                        10L, 1L, null, 1L,
+                        MovementType.RECEIPT, 20, "Entrada",
+                        Instant.parse("2026-12-06T18:00:00Z")
+                ));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(post("/api/v1/products/1/inventory/movements")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "movementType": "RECEIPT",
+                                "quantityChange": 20,
+                                "reason": "Entrada"
+                            }
+                            """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.movementId").value(10))
+                .andExpect(jsonPath("$.quantityChange").value(20));
+
+        verify(inventoryUseCase).createMovement(command);
+    }
+
+    @Test
+    @DisplayName("Debe consultar el historial de movimientos")
+    void shouldListInventoryMovements() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(inventoryUseCase.listMovements(1L, 0, 20))
+                .thenReturn(new MovementPage(
+                        List.of(),
+                        0,
+                        20,
+                        0
+                ));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(
+                        get("/api/v1/products/1/inventory/movements")
+                                .header("Authorization", "Bearer " + token)
+                )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0))
+                .andExpect(jsonPath("$.items").isArray());
+    }
+
+    @Test
+    @DisplayName("Debe rechazar cantidades decimales")
+    void shouldRejectDecimalInventoryQuantity() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(post("/api/v1/products/1/inventory/movements")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "movementType": "RECEIPT",
+                                "quantityChange": 2.5,
+                                "reason": "Entrada"
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(inventoryUseCase);
+    }
+
+    @Test
+    @DisplayName("Debe retornar HTTP 409 cuando el saldo es insuficiente")
+    void shouldRejectInsufficientInventoryStock() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(inventoryUseCase.createMovement(any()))
+                .thenThrow(new ConflictException(
+                        "No existen unidades suficientes en inventario."
+                ));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(post("/api/v1/products/1/inventory/movements")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "movementType": "ADJUSTMENT",
+                                "quantityChange": -50,
+                                "reason": "Ajuste"
+                            }
+                            """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
 
 }
