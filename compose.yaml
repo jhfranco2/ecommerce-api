@@ -1,15 +1,22 @@
+# Configuración de los servicios requeridos por el backend.
+# Incluye MySQL, Spring Boot, persistencia y comunicación interna.
+
 name: ecommerce
 
 services:
 
+  # ==========================================================
+  # Base de datos MySQL
+  # ==========================================================
   db:
     image: mysql:8.4
-
     restart: unless-stopped
 
+    # Permite la creación de triggers durante las migraciones.
     command:
       - --log-bin-trust-function-creators=1
 
+    # Credenciales utilizadas durante la inicialización de MySQL.
     environment:
       MYSQL_DATABASE: ecommerce
       MYSQL_USER: ecommerce_app
@@ -17,9 +24,12 @@ services:
       MYSQL_ROOT_PASSWORD: ${COMPOSE_MYSQL_ROOT_PASSWORD:?Definir COMPOSE_MYSQL_ROOT_PASSWORD}
       TZ: UTC
 
+    # Conserva la información entre reinicios de los contenedores.
     volumes:
       - mysql-data:/var/lib/mysql
 
+    # Comprueba la disponibilidad de MySQL y la autenticación
+    # del usuario utilizado por la aplicación.
     healthcheck:
       test:
         - CMD-SHELL
@@ -38,43 +48,60 @@ services:
     networks:
       - ecommerce-network
 
+  # ==========================================================
+  # API REST Spring Boot
+  # ==========================================================
   api:
     build:
       context: .
       dockerfile: Dockerfile
 
     image: ecommerce-api:1.0.0
-
     restart: unless-stopped
 
+    # Inicia la aplicación únicamente cuando MySQL
+    # supera la comprobación de salud.
     depends_on:
       db:
         condition: service_healthy
 
+    # Expone la API únicamente en la interfaz local del equipo.
     ports:
       - "127.0.0.1:${COMPOSE_API_PORT:-8080}:8080"
 
     environment:
+
+      # Configuración de la conexión JDBC.
       DB_URL: jdbc:mysql://db:3306/ecommerce
       DB_USERNAME: ecommerce_app
       DB_PASSWORD: ${COMPOSE_DB_PASSWORD:?Definir COMPOSE_DB_PASSWORD}
 
+      # Configuración de seguridad JWT.
       JWT_SECRET: ${COMPOSE_JWT_SECRET:?Definir COMPOSE_JWT_SECRET}
 
+      # Origen permitido para el frontend durante el desarrollo.
       CORS_ALLOWED_ORIGIN: http://localhost:4200
 
+      # Inicialización de la cuenta administrativa.
       ADMIN_BOOTSTRAP_ENABLED: "true"
       ADMIN_EMAIL: ${COMPOSE_ADMIN_EMAIL:-admin@example.test}
       ADMIN_PASSWORD: ${COMPOSE_ADMIN_PASSWORD:?Definir COMPOSE_ADMIN_PASSWORD}
 
+      # Zona horaria de ejecución.
       TZ: UTC
 
     networks:
       - ecommerce-network
 
+# ==========================================================
+# Volúmenes persistentes
+# ==========================================================
 volumes:
   mysql-data:
 
+# ==========================================================
+# Red privada de comunicación entre servicios
+# ==========================================================
 networks:
   ecommerce-network:
     driver: bridge
