@@ -7,6 +7,7 @@ import com.ecommerce.api.shared.domain.exception.ResourceNotFoundException;
 import com.ecommerce.api.shared.infrastructure.response.ErrorResponse;
 import com.ecommerce.api.shared.infrastructure.response.FieldViolation;
 import com.ecommerce.api.shared.domain.exception.ForbiddenException;
+import com.ecommerce.api.shared.domain.exception.UnauthorizedException;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
@@ -197,6 +198,30 @@ public class GlobalExceptionHandler {
         );
 
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(
+                        org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON
+                )
+                .body(response);
+    }
+
+    @ExceptionHandler(UnauthorizedException.class)
+    public ResponseEntity<ErrorResponse> handleUnauthorized(
+            UnauthorizedException exception,
+            HttpServletRequest request
+    ) {
+
+        ErrorResponse response = new ErrorResponse(
+                "about:blank",
+                "Unauthorized",
+                401,
+                exception.getMessage(),
+                request.getRequestURI(),
+                exception.getCode(),
+                java.util.List.of()
+        );
+
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .header("WWW-Authenticate", "Bearer")
                 .contentType(
                         org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON
                 )
