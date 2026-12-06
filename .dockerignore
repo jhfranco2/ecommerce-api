@@ -1,0 +1,29 @@
+# Control de versiones
+.git
+.gitignore
+
+# Archivos generados
+target/
+*.log
+
+# Configuración de IDE
+.idea/
+.vscode/
+*.iml
+
+# Variables de entorno
+.env
+.env.*
+
+# Configuración local
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
+
+# Documentación
+docs/
+README.md

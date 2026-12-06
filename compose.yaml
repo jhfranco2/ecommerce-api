@@ -1,0 +1,80 @@
+name: ecommerce
+
+services:
+
+  db:
+    image: mysql:8.4
+
+    restart: unless-stopped
+
+    command:
+      - --log-bin-trust-function-creators=1
+
+    environment:
+      MYSQL_DATABASE: ecommerce
+      MYSQL_USER: ecommerce_app
+      MYSQL_PASSWORD: ${COMPOSE_DB_PASSWORD:?Definir COMPOSE_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${COMPOSE_MYSQL_ROOT_PASSWORD:?Definir COMPOSE_MYSQL_ROOT_PASSWORD}
+      TZ: UTC
+
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MYSQL_PASSWORD}"
+          mysql --protocol=TCP
+          -h 127.0.0.1
+          -u "$${MYSQL_USER}"
+          -D "$${MYSQL_DATABASE}"
+          -e "SELECT 1"
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+    networks:
+      - ecommerce-network
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    image: ecommerce-api:1.0.0
+
+    restart: unless-stopped
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:${COMPOSE_API_PORT:-8080}:8080"
+
+    environment:
+      DB_URL: jdbc:mysql://db:3306/ecommerce
+      DB_USERNAME: ecommerce_app
+      DB_PASSWORD: ${COMPOSE_DB_PASSWORD:?Definir COMPOSE_DB_PASSWORD}
+
+      JWT_SECRET: ${COMPOSE_JWT_SECRET:?Definir COMPOSE_JWT_SECRET}
+
+      CORS_ALLOWED_ORIGIN: http://localhost:4200
+
+      ADMIN_BOOTSTRAP_ENABLED: "true"
+      ADMIN_EMAIL: ${COMPOSE_ADMIN_EMAIL:-admin@example.test}
+      ADMIN_PASSWORD: ${COMPOSE_ADMIN_PASSWORD:?Definir COMPOSE_ADMIN_PASSWORD}
+
+      TZ: UTC
+
+    networks:
+      - ecommerce-network
+
+volumes:
+  mysql-data:
+
+networks:
+  ecommerce-network:
+    driver: bridge
