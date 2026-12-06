@@ -33,6 +33,8 @@
 
 		<springdoc.version>2.10.0</springdoc.version>
 		<jacoco.version>0.8.14</jacoco.version>
+		<mapstruct.version>1.6.3</mapstruct.version>
+		<lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
 	</properties>
 
 	<dependencies>
@@ -109,6 +111,13 @@
 			<optional>true</optional>
 		</dependency>
 
+		<!-- Conversión automática entre modelos de datos. -->
+		<dependency>
+			<groupId>org.mapstruct</groupId>
+			<artifactId>mapstruct</artifactId>
+			<version>${mapstruct.version}</version>
+		</dependency>
+
 		<!-- Pruebas unitarias y pruebas de componentes -->
 
 		<dependency>
@@ -150,22 +159,41 @@
 
 			<!-- Compilación del código fuente -->
 
+
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-compiler-plugin</artifactId>
 
 				<configuration>
-					<release>${java.version}</release>
+					<release>17</release>
 
 					<annotationProcessorPaths>
+
+						<!-- Generación de código mediante Lombok. -->
 						<path>
 							<groupId>org.projectlombok</groupId>
 							<artifactId>lombok</artifactId>
 							<version>${lombok.version}</version>
 						</path>
+
+						<!-- Compatibilidad entre Lombok y MapStruct. -->
+						<path>
+							<groupId>org.projectlombok</groupId>
+							<artifactId>lombok-mapstruct-binding</artifactId>
+							<version>${lombok-mapstruct-binding.version}</version>
+						</path>
+
+						<!-- Generación de implementaciones de mapeo. -->
+						<path>
+							<groupId>org.mapstruct</groupId>
+							<artifactId>mapstruct-processor</artifactId>
+							<version>${mapstruct.version}</version>
+						</path>
+
 					</annotationProcessorPaths>
 				</configuration>
 			</plugin>
+
 
 			<!-- Empaquetado de la aplicación ejecutable -->
 
