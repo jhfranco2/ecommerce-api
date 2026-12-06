@@ -21,7 +21,13 @@ import com.ecommerce.api.user.application.port.output.UserRepositoryPort;
 import com.ecommerce.api.user.domain.model.RoleName;
 import com.ecommerce.api.user.domain.model.UserAccount;
 import com.ecommerce.api.user.infrastructure.adapter.input.rest.mapper.UserRestMapperImpl;
+import com.ecommerce.api.user.application.dto.UpdateUserCommand;
+import com.ecommerce.api.user.application.dto.UserPage;
+import com.ecommerce.api.user.application.dto.UserResult;
+import com.ecommerce.api.user.application.port.input.UserManagementUseCase;
+import com.ecommerce.api.user.infrastructure.adapter.input.rest.controller.UserController;
 
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -43,7 +49,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = {
         AuthController.class,
-        ProductController.class
+        ProductController.class,
+        UserController.class
 })
 @Import({
         SecurityConfiguration.class,
@@ -86,6 +93,9 @@ class AuthenticationSecurityTest {
 
     @MockitoBean
     private DeactivateProductUseCase deactivateProductUseCase;
+
+    @MockitoBean
+    private UserManagementUseCase userManagementUseCase;
 
     @Test
     @DisplayName("Debe permitir el inicio de sesión sin autenticación previa")
@@ -258,4 +268,192 @@ class AuthenticationSecurityTest {
                 }
                 """;
     }
+
+
+    @Test
+    @DisplayName("Debe permitir consultar el perfil propio como cliente")
+    void shouldAllowCustomerProfile() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        when(userManagementUseCase.getCurrentUser(1L))
+                .thenReturn(UserResult.from(customer));
+
+        String token = tokenAdapter.generate(customer)
+                .accessToken();
+
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(1))
+                .andExpect(jsonPath("$.roleName").value("CUSTOMER"))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.password").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("Debe impedir que un cliente liste usuarios")
+    void shouldRejectCustomerUserListing() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        String token = tokenAdapter.generate(customer)
+                .accessToken();
+
+        mockMvc.perform(get("/api/v1/users")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(userManagementUseCase);
+    }
+
+    @Test
+    @DisplayName("Debe permitir que un administrador liste usuarios")
+    void shouldAllowAdministratorUserListing() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(userManagementUseCase.listUsers(0, 20))
+                .thenReturn(new UserPage(
+                        List.of(UserResult.from(admin)),
+                        0,
+                        20,
+                        1
+                ));
+
+        String token = tokenAdapter.generate(admin)
+                .accessToken();
+
+        mockMvc.perform(get("/api/v1/users")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].roleName").value("ADMIN"))
+                .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
+    @DisplayName("Debe permitir actualizar una cuenta como administrador")
+    void shouldAllowAdministratorUpdate() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        UpdateUserCommand command = new UpdateUserCommand(
+                2L,
+                "Nombre actualizado",
+                null,
+                null,
+                null,
+                1L
+        );
+
+        when(userManagementUseCase.updateUser(command))
+                .thenReturn(new UserResult(
+                        2L,
+                        "Nombre actualizado",
+                        "maria@example.test",
+                        RoleName.CUSTOMER,
+                        true,
+                        admin.createdAt()
+                ));
+
+        String token = tokenAdapter.generate(admin)
+                .accessToken();
+
+        mockMvc.perform(patch("/api/v1/users/2")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"name": "Nombre actualizado"}
+                            """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Nombre actualizado"))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+
+        verify(userManagementUseCase).updateUser(command);
+    }
+
+    @Test
+    @DisplayName("Debe rechazar la modificación de credenciales internas")
+    void shouldRejectForbiddenUserFields() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        String token = tokenAdapter.generate(admin)
+                .accessToken();
+
+        mockMvc.perform(patch("/api/v1/users/2")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"passwordHash": "hash-no-permitido"}
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(userManagementUseCase);
+    }
+
+    @Test
+    @DisplayName("Debe permitir desactivar una cuenta como administrador")
+    void shouldAllowAdministratorDeactivation() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        String token = tokenAdapter.generate(admin)
+                .accessToken();
+
+        mockMvc.perform(delete("/api/v1/users/2")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        verify(userManagementUseCase)
+                .deactivateUser(2L, 1L);
+    }
+
+    @Test
+    @DisplayName("Debe permitir el registro público sin exponer credenciales")
+    void shouldAllowPublicRegistration() throws Exception {
+
+        when(registerCustomerUseCase.execute(any()))
+                .thenReturn(new UserResult(
+                        2L,
+                        "María Pérez",
+                        "maria@example.test",
+                        RoleName.CUSTOMER,
+                        true,
+                        Instant.parse("2026-12-06T17:00:00Z")
+                ));
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "name": "María Pérez",
+                                "email": "maria@example.test",
+                                "password": "MiClaveEjemplo2026!"
+                            }
+                            """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.roleName").value("CUSTOMER"))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+    }
+
 }

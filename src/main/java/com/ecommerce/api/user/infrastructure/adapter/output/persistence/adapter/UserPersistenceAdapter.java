@@ -7,6 +7,13 @@ import com.ecommerce.api.user.domain.model.RoleName;
 import com.ecommerce.api.user.domain.model.UserAccount;
 import com.ecommerce.api.user.infrastructure.adapter.output.persistence.mapper.UserPersistenceMapper;
 import com.ecommerce.api.user.infrastructure.adapter.output.persistence.repository.UserJpaRepository;
+import com.ecommerce.api.user.application.dto.UserPage;
+import com.ecommerce.api.user.application.dto.UserResult;
+
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+
+import java.util.List;
 
 import lombok.RequiredArgsConstructor;
 
@@ -83,4 +90,50 @@ public class UserPersistenceAdapter implements UserRepositoryPort {
 
         return repository.existsByRoleName(roleName);
     }
+
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserPage findPage(int page, int size) {
+
+        var result = repository.findAll(
+                PageRequest.of(
+                        page,
+                        size,
+                        Sort.by("userId").ascending()
+                )
+        );
+
+        List<UserResult> items = result.getContent()
+                .stream()
+                .map(mapper::toDomain)
+                .map(UserResult::from)
+                .toList();
+
+        return new UserPage(
+                items,
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements()
+        );
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<UserAccount> findByIdForUpdate(Long userId) {
+
+        return repository.findByIdForUpdate(userId)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<UserAccount> lockActiveAdministrators() {
+
+        return repository.lockActiveAdministrators(RoleName.ADMIN)
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
 }
