@@ -22,7 +22,12 @@ import com.ecommerce.api.product.application.port.input.*;
 import com.ecommerce.api.product.domain.model.Product;
 import com.ecommerce.api.product.infrastructure.adapter.input.rest.controller.ProductController;
 import com.ecommerce.api.product.infrastructure.adapter.input.rest.mapper.ProductRestMapperImpl;
-
+import com.ecommerce.api.promotion.application.dto.PromotionCommand;
+import com.ecommerce.api.promotion.application.dto.PromotionPage;
+import com.ecommerce.api.promotion.application.port.input.PromotionUseCase;
+import com.ecommerce.api.promotion.domain.model.PromotionWindow;
+import com.ecommerce.api.promotion.infrastructure.adapter.input.rest.controller.PromotionController;
+import com.ecommerce.api.promotion.infrastructure.adapter.input.rest.mapper.PromotionRestMapperImpl;
 import com.ecommerce.api.shared.infrastructure.security.SecurityConfiguration;
 import com.ecommerce.api.inventory.infrastructure.adapter.input.rest.mapper.InventoryRestMapperImpl;
 import com.ecommerce.api.user.application.port.output.UserRepositoryPort;
@@ -54,14 +59,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
 @WebMvcTest(controllers = {
         AuthController.class,
         ProductController.class,
         UserController.class,
-        InventoryController.class
+        InventoryController.class,
+        PromotionController.class
 })
-
 @Import({
         SecurityConfiguration.class,
         JwtConfiguration.class,
@@ -69,7 +73,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         AuthRestMapperImpl.class,
         UserRestMapperImpl.class,
         ProductRestMapperImpl.class,
-        InventoryRestMapperImpl.class
+        InventoryRestMapperImpl.class,
+        PromotionRestMapperImpl.class
 })
 class AuthenticationSecurityTest {
 
@@ -110,6 +115,9 @@ class AuthenticationSecurityTest {
 
     @MockitoBean
     private InventoryUseCase inventoryUseCase;
+
+    @MockitoBean
+    private PromotionUseCase promotionUseCase;
 
     @Test
     @DisplayName("Debe permitir el inicio de sesión sin autenticación previa")
@@ -632,6 +640,206 @@ class AuthenticationSecurityTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
     }
+
+
+    @Test
+    @DisplayName("Debe permitir consultar promociones como administrador")
+    void shouldListPromotionsAsAdministrator() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(promotionUseCase.listPromotions(0, 20))
+                .thenReturn(new PromotionPage(
+                        List.of(buildPromotion()),
+                        0, 20, 1
+                ));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(get("/api/v1/promotion-windows")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].name").value("Diciembre"))
+                .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
+    @DisplayName("Debe impedir que un cliente administre promociones")
+    void shouldRejectCustomerPromotions() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        String token = tokenAdapter.generate(customer).accessToken();
+
+        mockMvc.perform(get("/api/v1/promotion-windows")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(promotionUseCase);
+    }
+
+    @Test
+    @DisplayName("Debe consultar una promoción por identificador")
+    void shouldGetPromotionAsAdministrator() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(promotionUseCase.getPromotion(1L))
+                .thenReturn(buildPromotion());
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(get("/api/v1/promotion-windows/1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.promotionWindowId").value(1))
+                .andExpect(jsonPath("$.randomDiscountPct").value(50));
+    }
+
+    @Test
+    @DisplayName("Debe crear una ventana promocional")
+    void shouldCreatePromotionAsAdministrator() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(promotionUseCase.createPromotion(any(PromotionCommand.class)))
+                .thenReturn(buildPromotion());
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(post("/api/v1/promotion-windows")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(promotionRequest()))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(
+                        "Location",
+                        "/api/v1/promotion-windows/1"
+                ))
+                .andExpect(jsonPath("$.standardDiscountPct").value(10));
+
+        verify(promotionUseCase).createPromotion(argThat(command ->
+                command.actorId().equals(1L)
+                        && command.startsAt().equals(
+                        Instant.parse("2026-12-01T05:00:00Z")
+                )
+        ));
+    }
+
+    @Test
+    @DisplayName("Debe reemplazar la configuración de una promoción")
+    void shouldReplacePromotionAsAdministrator() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(promotionUseCase.replacePromotion(
+                eq(1L),
+                any(PromotionCommand.class)
+        )).thenReturn(buildPromotion());
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(put("/api/v1/promotion-windows/1")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(promotionRequest()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.promotionWindowId").value(1));
+
+        verify(promotionUseCase).replacePromotion(
+                eq(1L),
+                argThat(command -> command.actorId().equals(1L))
+        );
+    }
+
+    @Test
+    @DisplayName("Debe rechazar una ventana superpuesta")
+    void shouldRejectOverlappingPromotion() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(promotionUseCase.createPromotion(any()))
+                .thenThrow(new ConflictException(
+                        "El periodo coincide con otra ventana promocional."
+                ));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(post("/api/v1/promotion-windows")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(promotionRequest()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    @Test
+    @DisplayName("Debe rechazar una configuración incompleta")
+    void shouldRejectIncompletePromotion() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        String token = tokenAdapter.generate(admin).accessToken();
+
+        mockMvc.perform(post("/api/v1/promotion-windows")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"name": "Promoción incompleta"}
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(promotionUseCase);
+    }
+
+    private PromotionWindow buildPromotion() {
+
+        return new PromotionWindow(
+                1L,
+                "Diciembre",
+                Instant.parse("2026-12-01T05:00:00Z"),
+                Instant.parse("2027-01-01T05:00:00Z"),
+                new BigDecimal("10"),
+                new BigDecimal("50"),
+                new BigDecimal("5")
+        );
+    }
+
+    private String promotionRequest() {
+
+        return """
+            {
+                "name": "Diciembre",
+                "startsAt": "2026-12-01T00:00:00-05:00",
+                "endsAt": "2027-01-01T00:00:00-05:00",
+                "standardDiscountPct": 10,
+                "randomDiscountPct": 50,
+                "frequentCustomerDiscountPct": 5
+            }
+            """;
+    }
+
 
 
 }
