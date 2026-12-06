@@ -39,6 +39,17 @@ import com.ecommerce.api.user.application.dto.UserPage;
 import com.ecommerce.api.user.application.dto.UserResult;
 import com.ecommerce.api.user.application.port.input.UserManagementUseCase;
 import com.ecommerce.api.user.infrastructure.adapter.input.rest.controller.UserController;
+import com.ecommerce.api.order.application.dto.CreateOrderCommand;
+import com.ecommerce.api.order.application.dto.OrderPage;
+import com.ecommerce.api.order.application.port.input.OrderUseCase;
+import com.ecommerce.api.order.domain.model.Order;
+import com.ecommerce.api.order.domain.model.OrderItem;
+import com.ecommerce.api.order.domain.model.OrderSummary;
+import com.ecommerce.api.order.domain.model.OrderType;
+import com.ecommerce.api.order.infrastructure.adapter.input.rest.controller.OrderController;
+import com.ecommerce.api.order.infrastructure.adapter.input.rest.mapper.OrderRestMapperImpl;
+
+import com.ecommerce.api.shared.domain.exception.ResourceNotFoundException;
 
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -59,12 +70,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
 @WebMvcTest(controllers = {
         AuthController.class,
         ProductController.class,
         UserController.class,
         InventoryController.class,
-        PromotionController.class
+        PromotionController.class,
+        OrderController.class
 })
 @Import({
         SecurityConfiguration.class,
@@ -74,7 +87,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         UserRestMapperImpl.class,
         ProductRestMapperImpl.class,
         InventoryRestMapperImpl.class,
-        PromotionRestMapperImpl.class
+        PromotionRestMapperImpl.class,
+        OrderRestMapperImpl.class
 })
 class AuthenticationSecurityTest {
 
@@ -118,6 +132,9 @@ class AuthenticationSecurityTest {
 
     @MockitoBean
     private PromotionUseCase promotionUseCase;
+
+    @MockitoBean
+    private OrderUseCase orderUseCase;
 
     @Test
     @DisplayName("Debe permitir el inicio de sesión sin autenticación previa")
@@ -838,6 +855,198 @@ class AuthenticationSecurityTest {
                 "frequentCustomerDiscountPct": 5
             }
             """;
+    }
+
+
+    @Test
+    @DisplayName("Debe permitir registrar una orden como cliente")
+    void shouldCreateCustomerOrder() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        when(orderUseCase.createOrder(any()))
+                .thenReturn(buildOrder());
+
+        String token = tokenAdapter.generate(customer).accessToken();
+
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "orderType": "STANDARD",
+                                "items": [
+                                    {
+                                        "productId": 1,
+                                        "quantity": 2
+                                    }
+                                ]
+                            }
+                            """))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(
+                        "Location",
+                        "/api/v1/orders/10"
+                ))
+                .andExpect(jsonPath("$.orderId").value(10))
+                .andExpect(jsonPath("$.total").value(90000))
+                .andExpect(jsonPath("$.items[0].quantity").value(2));
+
+        verify(orderUseCase).createOrder(
+                new CreateOrderCommand(
+                        1L,
+                        OrderType.STANDARD,
+                        List.of(new CreateOrderCommand.Item(1L, 2))
+                )
+        );
+    }
+
+    @Test
+    @DisplayName("Debe rechazar la manipulación del comprador de la orden")
+    void shouldRejectOrderUserManipulation() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        String token = tokenAdapter.generate(customer).accessToken();
+
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "orderType": "RANDOM",
+                                "userId": 5
+                            }
+                            """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(orderUseCase);
+    }
+
+    @Test
+    @DisplayName("Debe consultar únicamente las compras propias")
+    void shouldListOwnOrders() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        when(orderUseCase.listOrders(1L, false, 0, 20))
+                .thenReturn(new OrderPage(
+                        List.of(buildOrder().summary()),
+                        0, 20, 1
+                ));
+
+        String token = tokenAdapter.generate(customer).accessToken();
+
+        mockMvc.perform(get("/api/v1/orders")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        verify(orderUseCase).listOrders(1L, false, 0, 20);
+    }
+
+    @Test
+    @DisplayName("Debe permitir consultar todas las compras como administrador")
+    void shouldListOrdersAsAdministrator() throws Exception {
+
+        UserAccount administrator = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(administrator));
+
+        when(orderUseCase.listOrders(1L, true, 0, 20))
+                .thenReturn(new OrderPage(
+                        List.of(),
+                        0, 20, 0
+                ));
+
+        String token = tokenAdapter.generate(administrator)
+                .accessToken();
+
+        mockMvc.perform(get("/api/v1/orders")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        verify(orderUseCase).listOrders(1L, true, 0, 20);
+    }
+
+    @Test
+    @DisplayName("Debe retornar HTTP 404 para una orden no disponible")
+    void shouldRejectForeignOrderAccess() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        when(orderUseCase.getOrder(99L, 1L, false))
+                .thenThrow(new ResourceNotFoundException(
+                        "La orden no está disponible."
+                ));
+
+        String token = tokenAdapter.generate(customer).accessToken();
+
+        mockMvc.perform(get("/api/v1/orders/99")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("Debe permitir consultar el detalle de una orden propia")
+    void shouldGetOwnOrder() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        when(orderUseCase.getOrder(10L, 1L, false))
+                .thenReturn(buildOrder());
+
+        String token = tokenAdapter.generate(customer).accessToken();
+
+        mockMvc.perform(get("/api/v1/orders/10")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderId").value(10))
+                .andExpect(jsonPath("$.subtotal").value(100000))
+                .andExpect(jsonPath("$.discountAmount").value(10000))
+                .andExpect(jsonPath("$.items").isArray());
+    }
+
+    private Order buildOrder() {
+
+        return new Order(
+
+                new OrderSummary(
+                        10L,
+                        1L,
+                        Instant.parse("2026-12-06T18:00:00Z"),
+                        OrderType.STANDARD,
+                        1L,
+                        new BigDecimal("100000.00"),
+                        new BigDecimal("10.00"),
+                        new BigDecimal("0.00"),
+                        new BigDecimal("10000.00"),
+                        new BigDecimal("90000.00")
+                ),
+
+                List.of(new OrderItem(
+                        20L,
+                        1L,
+                        2,
+                        new BigDecimal("50000.00")
+                ))
+        );
     }
 
 

@@ -94,3 +94,5 @@ ecommerce:
       enabled: ${ADMIN_BOOTSTRAP_ENABLED:false}
       email: ${ADMIN_EMAIL:}
       password: ${ADMIN_PASSWORD:}
+  orders:
+    frequent-customer-threshold: 3
