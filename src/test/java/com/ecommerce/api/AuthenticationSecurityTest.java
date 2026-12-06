@@ -48,7 +48,14 @@ import com.ecommerce.api.order.domain.model.OrderSummary;
 import com.ecommerce.api.order.domain.model.OrderType;
 import com.ecommerce.api.order.infrastructure.adapter.input.rest.controller.OrderController;
 import com.ecommerce.api.order.infrastructure.adapter.input.rest.mapper.OrderRestMapperImpl;
+import com.ecommerce.api.report.application.dto.CustomerFrequency;
+import com.ecommerce.api.report.application.dto.ProductSales;
+import com.ecommerce.api.report.application.port.input.ReportUseCase;
+import com.ecommerce.api.report.infrastructure.adapter.input.rest.controller.ReportController;
+import com.ecommerce.api.report.infrastructure.adapter.input.rest.mapper.ReportRestMapperImpl;
 
+import com.ecommerce.api.product.application.dto.ProductPage;
+import com.ecommerce.api.product.application.dto.ProductResult;
 import com.ecommerce.api.shared.domain.exception.ResourceNotFoundException;
 
 import java.util.List;
@@ -70,14 +77,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
 @WebMvcTest(controllers = {
         AuthController.class,
         ProductController.class,
         UserController.class,
         InventoryController.class,
         PromotionController.class,
-        OrderController.class
+        OrderController.class,
+        ReportController.class
 })
 @Import({
         SecurityConfiguration.class,
@@ -88,7 +95,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         ProductRestMapperImpl.class,
         InventoryRestMapperImpl.class,
         PromotionRestMapperImpl.class,
-        OrderRestMapperImpl.class
+        OrderRestMapperImpl.class,
+        ReportRestMapperImpl.class
 })
 class AuthenticationSecurityTest {
 
@@ -135,6 +143,9 @@ class AuthenticationSecurityTest {
 
     @MockitoBean
     private OrderUseCase orderUseCase;
+
+    @MockitoBean
+    private ReportUseCase reportUseCase;
 
     @Test
     @DisplayName("Debe permitir el inicio de sesión sin autenticación previa")
@@ -1050,5 +1061,117 @@ class AuthenticationSecurityTest {
     }
 
 
+    @Test
+    @DisplayName("Debe consultar productos activos como administrador")
+    void shouldReportActiveProducts() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        Product product = new Product(
+                1L,
+                "TEC-001",
+                "Teclado",
+                null,
+                new BigDecimal("85000.00"),
+                true
+        );
+
+        when(reportUseCase.activeProducts(0, 20))
+                .thenReturn(new ProductPage(
+                        List.of(new ProductResult(product, 0)),
+                        0, 20, 1
+                ));
+
+        String token = tokenAdapter.generate(admin)
+                .accessToken();
+
+        mockMvc.perform(get("/api/v1/reports/active-products")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].active").value(true))
+                .andExpect(jsonPath("$.items[0].availableStock").value(0));
+    }
+
+    @Test
+    @DisplayName("Debe consultar el ranking de productos vendidos")
+    void shouldReportTopSellingProducts() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(reportUseCase.topSellingProducts())
+                .thenReturn(List.of(
+                        new ProductSales(
+                                1L, "TEC-001", "Teclado", 25
+                        )
+                ));
+
+        String token = tokenAdapter.generate(admin)
+                .accessToken();
+
+        mockMvc.perform(get("/api/v1/reports/top-selling-products")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].productId").value(1))
+                .andExpect(jsonPath("$[0].unitsSold").value(25));
+    }
+
+    @Test
+    @DisplayName("Debe consultar el ranking de compradores frecuentes")
+    void shouldReportFrequentCustomers() throws Exception {
+
+        UserAccount admin = buildUser(RoleName.ADMIN, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(admin));
+
+        when(reportUseCase.frequentCustomers())
+                .thenReturn(List.of(
+                        new CustomerFrequency(
+                                2L, "María Pérez", 8
+                        )
+                ));
+
+        String token = tokenAdapter.generate(admin)
+                .accessToken();
+
+        mockMvc.perform(get("/api/v1/reports/frequent-customers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].userId").value(2))
+                .andExpect(jsonPath("$[0].orderCount").value(8));
+    }
+
+    @Test
+    @DisplayName("Debe impedir que un cliente consulte reportes")
+    void shouldRejectCustomerReports() throws Exception {
+
+        UserAccount customer = buildUser(RoleName.CUSTOMER, true);
+
+        when(repository.findById(1L))
+                .thenReturn(Optional.of(customer));
+
+        String token = tokenAdapter.generate(customer)
+                .accessToken();
+
+        for (String path : List.of(
+                "/active-products",
+                "/top-selling-products",
+                "/frequent-customers"
+        )) {
+
+            mockMvc.perform(get("/api/v1/reports" + path)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        verifyNoInteractions(reportUseCase);
+    }
 
 }
