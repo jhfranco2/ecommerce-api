@@ -37,6 +37,12 @@ spring:
     clean-disabled: true
     encoding: UTF-8
 
+  spring:
+    jackson:
+      deserialization:
+        use-big-decimal-for-floats: true
+
+
 # Configuración del servidor HTTP.
 server:
   port: ${SERVER_PORT:8080}
