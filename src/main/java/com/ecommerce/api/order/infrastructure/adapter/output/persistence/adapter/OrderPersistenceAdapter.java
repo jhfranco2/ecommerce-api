@@ -271,10 +271,8 @@ public class OrderPersistenceAdapter
         String sql = "SELECT " + SUMMARY_COLUMNS
                 + " FROM orders"
                 + filter
-                + """
-                   ORDER BY placed_at DESC, order_id DESC
-                   LIMIT ? OFFSET ?
-                   """;
+                + " ORDER BY placed_at DESC, order_id DESC"
+                + " LIMIT ? OFFSET ?";
 
         List<OrderSummary> items;
         Long count;
